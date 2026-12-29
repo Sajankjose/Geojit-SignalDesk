@@ -266,9 +266,9 @@ let aiConnectionDetail="";
 let aiStatusRequestSeq=0;
 function renderAIConnectionState(){
  const states={
-  connected:{label:"AI connected",detail:"Verified with Netlify for this browser tab. You can generate AI tweet variants."},
+  connected:{label:"OpenAI key verified",detail:"OpenAI accepted the server-side key. Drafting still depends on model access and available API credits."},
   disconnected:{label:"AI not connected",detail:"Enter your manager access key to enable AI drafting. Manual editing still works."},
-  checking:{label:"Checking AI connection…",detail:"Verifying your saved manager access with Netlify. Please wait."},
+  checking:{label:"Checking OpenAI access…",detail:"Verifying the deployed key with OpenAI through Netlify. Please wait."},
   error:{label:"AI connection issue",detail:"Connection could not be verified on this computer. Recheck or connect with your manager key."}
  };
  const active=states[aiConnectionState]||states.disconnected;
@@ -301,7 +301,7 @@ function disconnectAI(){
 async function verifyAIConnection(candidate,{remember=true}={}){
  if(!candidate){setAIConnectionState("disconnected");return false}
  const seq=++aiStatusRequestSeq;
- const oldKey=managerKey,oldState=aiConnectionState;
+ const oldKey=managerKey;
  setAIConnectionState("checking");
  try{
   let response;
@@ -314,20 +314,21 @@ async function verifyAIConnection(candidate,{remember=true}={}){
   }
   let info;
   try{info=await response.json()}catch{throw Error("The AI status endpoint returned an unreadable response.")}
-  if(!response.ok||!info.ready){
-   const err=Error(info.error||"AI connection was not accepted by Netlify.");
+  if(!response.ok||!info.ready||info.diagnostic!=="key_accepted"){
+   const err=Error(info.error||(info.ready?"The deployed key checker is outdated. Deploy the latest site changes, then recheck connection.":"OpenAI connection could not be verified."));
    err.invalidKey=response.status===401;
    throw err;
   }
   if(seq!==aiStatusRequestSeq)return false;
   managerKey=candidate;
   if(remember){try{sessionStorage.setItem("signaldesk:manager:key",candidate)}catch{}}
-  setAIConnectionState("connected");
+  setAIConnectionState("connected",info.detail||"OpenAI accepted the deployed key. Model access and billing are checked during drafting.");
   return true;
  }catch(e){
   if(seq!==aiStatusRequestSeq)return false;
-  if(oldKey&&oldState==="connected"&&oldKey!==candidate){
-   setAIConnectionState("connected","Your earlier connection remains active. The new key could not be verified: "+String(e.message||e));
+  if(oldKey&&oldKey!==candidate){
+   managerKey=oldKey;
+   setAIConnectionState("error","New connection was not verified. Previously saved manager access remains, but OpenAI status is unverified: "+String(e.message||e));
   }else{
    if(e.invalidKey&&managerKey===candidate){
     managerKey="";
@@ -1178,7 +1179,11 @@ async function generate(){
     "Two AI versions drafted. Check both against the original source before selecting one.");
   $("aiSetupPanel").open=false;
   renderStudio();
- }catch(e){notify(String(e.message||e)+". Manual drafting remains available.",true)}
+ }catch(e){
+   const message=String(e.message||e);
+   if(/expired|invalid api key|incorrect api key|revoked|401|quota|billing|insufficient_quota/i.test(message))setAIConnectionState("error","OpenAI draft request failed: "+message+". Recheck connection and check billing/model access.");
+   notify(message+". Manual drafting remains available.",true);
+  }
  finally{generating=false;$("aiGenerate").disabled=false;$("aiGenerate").textContent=d.source.provider==="Drishti"?"✦ AI draft from verified facts":d.format==="thread"?"✦ Generate thread":"✦ Generate 2 AI versions"}
 }
 function sourceURLAccepted(raw){
